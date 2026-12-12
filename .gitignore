@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.pytest_cache/
+backend/data/raw/HowToCook/
+backend/data/raw/_fetch_node.cjs
+backend/data/raw/meal_names.txt
+backend/data/raw/htc_names.txt
+backend/data/local_es/
+node_modules/
+dist/
+*.local

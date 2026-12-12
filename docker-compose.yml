@@ -1,0 +1,37 @@
+# 兜底方案（spec §10）：现场无法访问阿里云 ES 时，本地启动同版本 ES + IK 插件。
+# 启动：docker compose up -d
+# 然后在 backend/.env 中设置：
+#   ES_URL=http://localhost:9200
+#   ES_USERNAME=elastic
+#   ES_PASSWORD=changeme
+# 再依次运行 scripts/create_indices.py --recreate、embed_and_load.py、seed_tastings.py
+services:
+  elasticsearch:
+    image: elasticsearch:8.17.0
+    container_name: fp-elasticsearch
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=true
+      - ELASTIC_PASSWORD=changeme
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+    ports:
+      - "9200:9200"
+    volumes:
+      - esdata:/usr/share/elasticsearch/data
+      - ./docker/es-plugins:/usr/share/elasticsearch/plugins-src
+    command: >
+      bash -c "
+        if [ ! -d /usr/share/elasticsearch/plugins/analysis-ik ]; then
+          bin/elasticsearch-plugin install --batch https://get.infini.cloud/elasticsearch/analysis-ik/8.17.0 ||
+          bin/elasticsearch-plugin install --batch https://release.infinilabs.com/analysis-ik/stable/elasticsearch-analysis-ik-8.17.0.zip;
+        fi;
+        /usr/local/bin/docker-entrypoint.sh elasticsearch
+      "
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -u elastic:changeme http://localhost:9200/_cluster/health | grep -q '\"status\"'"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+
+volumes:
+  esdata:

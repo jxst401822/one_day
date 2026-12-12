@@ -1,0 +1,12 @@
+fastapi
+uvicorn[standard]
+pydantic>=2
+pydantic-settings
+elasticsearch[async]>=8,<9
+openai
+httpx
+python-frontmatter
+markdown-it-py
+tenacity
+pytest
+pytest-asyncio

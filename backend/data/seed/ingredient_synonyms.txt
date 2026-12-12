@@ -1,0 +1,185 @@
+番茄,西红柿,tomato,tomatoes
+土豆,马铃薯,potato,potatoes
+鸡蛋,蛋,eggs,egg
+葱,大葱,小葱,香葱,scallion,scallions,spring onion,green onion
+姜,生姜,ginger
+蒜,大蒜,garlic
+洋葱,onion,onions
+猪肉,pork
+五花肉,pork belly
+排骨,pork ribs,ribs
+肉末,肉馅,猪肉末,mince,minced meat,ground meat
+牛肉,beef
+牛腩,beef brisket
+牛排,steak
+羊肉,lamb,mutton
+鸡肉,chicken
+鸡胸肉,chicken breast
+鸡腿肉,chicken thigh
+鸡翅,chicken wing,chicken wings
+鸭肉,duck
+火鸡,turkey
+培根,bacon
+火腿,ham
+香肠,sausage
+腊肉,cured pork
+腊肠,chinese sausage
+虾,虾仁,大虾,prawn,prawns,shrimp
+鱼,鱼肉,fish
+三文鱼,salmon
+金枪鱼,tuna
+鳕鱼,cod
+沙丁鱼,sardine
+凤尾鱼,anchovy
+鱿鱼,squid
+章鱼,octopus
+螃蟹,crab
+龙虾,lobster
+扇贝,scallop
+生蚝,牡蛎,oyster,oysters
+蛤蜊,clams
+青口,mussels
+海参,sea cucumber
+鲍鱼,abalone
+豆腐,tofu
+豆腐干,豆干,dried tofu
+腐竹,tofu skin
+豆浆,soy milk
+青椒,柿子椒,green pepper
+红椒,red pepper
+辣椒,chili,chilli,chile pepper
+干辣椒,dried chili
+胡萝卜,carrot,carrots
+白萝卜,daikon,radish
+黄瓜,cucumber
+茄子,eggplant,aubergine
+西兰花,broccoli
+花菜,菜花,cauliflower
+菠菜,spinach
+生菜,lettuce
+卷心菜,cabbage
+白菜,大白菜,chinese cabbage
+芹菜,celery
+韭菜,chives
+香菜,芫荽,cilantro,coriander
+蘑菇,mushroom,mushrooms
+香菇,shiitake,shiitake mushroom
+木耳,wood ear
+银耳,snow fungus
+粉丝,vermicelli,glass noodles
+面条,noodles,noodle
+意面,pasta,spaghetti
+通心粉,macaroni
+大米,米,rice
+糯米,glutinous rice
+米饭,cooked rice
+面粉,flour
+面包,bread
+面包糠,breadcrumbs
+饺子皮,dumpling wrapper
+馄饨皮,wonton wrapper
+春卷皮,spring roll wrapper
+牛奶,milk
+奶油,cream,heavy cream
+酸奶油,sour cream
+黄油,butter
+奶酪,芝士,cheese
+酸奶,yogurt
+炼乳,condensed milk
+柠檬,lemon,lemons
+青柠,lime,limes
+苹果,apple,apples
+香蕉,banana,bananas
+草莓,strawberry,strawberries
+芒果,mango,mangoes
+菠萝,pineapple
+牛油果,avocado,avocados
+椰子,coconut
+椰奶,coconut milk
+椰浆,coconut cream
+花生,peanut,peanuts
+核桃,walnut,walnuts
+杏仁,almond,almonds
+腰果,cashew,cashews
+松子,pine nut,pine nuts
+芝麻,sesame
+葡萄干,raisin,raisins
+红枣,枣,jujube,red date
+枸杞,goji
+桂圆,longan
+莲子,lotus seed
+百合,lily bulb
+玉米,corn
+豌豆,peas
+四季豆,green beans
+南瓜,pumpkin,butternut squash
+红薯,地瓜,sweet potato
+山药,yam
+莲藕,lotus root
+冬瓜,winter melon
+苦瓜,bitter melon
+西葫芦,zucchini
+芦笋,asparagus
+秋葵,okra
+豆芽,bean sprouts
+海带,kelp
+紫菜,海苔,seaweed,nori
+罗勒,basil
+薄荷,mint
+迷迭香,rosemary
+百里香,thyme
+欧芹,parsley
+莳萝,dill
+牛至,oregano
+鼠尾草,sage
+小茴香,fennel
+香草,vanilla
+酵母,yeast
+泡打粉,baking powder
+小苏打,baking soda
+鸭蛋,duck egg
+鹌鹑蛋,quail egg
+皮蛋,century egg
+咸鸭蛋,salted duck egg
+猪肝,pork liver
+鸡肝,chicken liver
+豆豉,fermented black beans
+味噌,miso
+泡菜,kimchi
+酸菜,pickled cabbage
+榨菜,pickled mustard
+梅干菜,dried mustard greens
+豆腐乳,fermented tofu
+巧克力,chocolate
+蜂蜜,honey
+酱油,生抽,老抽,soy sauce
+醋,vinegar
+料酒,cooking wine
+糖,白糖,冰糖,红糖,sugar
+盐,salt
+水,water
+油,食用油,植物油,vegetable oil,oil
+橄榄油,olive oil
+菜籽油,rapeseed oil,canola oil
+花生油,peanut oil
+猪油,lard
+香油,芝麻油,sesame oil
+淀粉,生粉,cornstarch
+胡椒粉,pepper,black pepper
+辣椒粉,chili powder,cayenne
+花椒,sichuan pepper
+八角,star anise
+肉桂,桂皮,cinnamon
+香叶,bay leaf,bay leaves
+孜然,cumin
+咖喱,curry
+姜黄,turmeric
+豆蔻,cardamom
+丁香,clove,cloves
+肉豆蔻,nutmeg
+藏红花,saffron
+豆瓣酱,doubanjiang
+蚝油,oyster sauce
+鱼露,fish sauce
+番茄酱,tomato puree,ketchup
+高汤,stock,broth,鸡汤,鸡高汤,chicken stock,chicken broth

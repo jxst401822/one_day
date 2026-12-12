@@ -1,0 +1,527 @@
+下面是完整的 SPEC。
+
+One day 日食记 v1.0
+
+本文档是给 AI 编码助手（Qoder 等）的实现规格。请按里程碑顺序实现，每完成一个里程碑都要满足其「验收标准」后再进行下一个。 技术栈：Vue 3 + FastAPI + 阿里云 Elasticsearch 8.x + 阿里云百炼（Embedding / LLM）。
+
+0. 给实现者（大模型）的硬性规则
+1. 不要发明本文档未定义的字段名、接口路径、索引名。如需新增，先在本文档「变更记录」追加说明。
+
+2. 所有外部地址、密钥、模型名、向量维度均从环境变量读取（见 §3），禁止硬编码。
+
+3. 后端全部使用 Python 类型标注 + Pydantic v2 模型；前端使用 TypeScript。
+
+4. AI 与确定性逻辑分离：
+• AI 只负责：生成向量、生成菜系介绍初稿、翻译、自然语言查询解析（可选）、RAG 问答文本。
+
+• 以下必须是确定性代码，不允许调用 LLM：过滤、排序融合（RRF）、食材匹配计算、统计聚合、推荐排除逻辑、推荐理由中的“共同口味/食材”计算。
+
+5. 所有 AI 生成的数据必须带 source 和 verified 字段，前端对 verified=false 的内容显示「AI 生成，待核对」角标。
+
+6. ES 查询统一封装在 backend/app/es/queries.py，路由层不直接拼 DSL。
+
+7. 每个里程碑提供可运行的 pytest 测试或脚本自检。
+
+
+1. 产品概述
+一句话：告诉我你吃过什么，我告诉你世界上还有哪些菜在等你。
+单用户应用（黑客松范围内不做登录），所有个人数据使用固定 user_id = "me"，为以后扩展保留字段。
+1.1 功能清单与优先级
+编号 功能 优先级 ES 能力
+F1 菜系浏览：菜系分类、由来、代表菜 P0 全文检索、过滤
+F2 菜品详情：食材、步骤、口味标签 P0 按 ID 获取
+F3 混合搜索：自然语言找菜（关键词 + 语义） P0 BM25 + kNN + RRF
+F4 冰箱做菜：输入已有食材，按覆盖率返回可做的菜 P0 terms 查询 + 同义词
+F5 品尝打卡：记录吃过的菜、评分、城市、感受 P0 文档写入
+F6 美食护照看板：解锁国家/菜系、八大菜系进度、世界地图 P0 聚合
+F7 下一道吃什么：基于口味画像推荐未吃过的菜 P0 kNN + 过滤
+F8 美食问答（RAG）：基于库内资料回答由来等问题 P1 混合检索 + LLM
+F9 查询理解：把“不太辣的暖胃汤”解析为结构化过滤 P1 —
+F10 搜索解释面板：展示 BM25 排名 / 向量排名 / 融合得分 P1 —
+明确不做：用户注册登录、爬虫、图片识别、评论社交、移动端适配（仅保证桌面浏览器演示）。
+
+2. 系统架构
+flowchart LR
+  subgraph Data[数据准备（离线脚本）]
+    A1[TheMealDB API] --> P[ingest pipeline<br/>清洗/归一化/翻译/向量化]
+    A2[HowToCook 仓库 Markdown] --> P
+    A3[cuisines_seed.json<br/>LLM 初稿 + 人工核对] --> P
+  end
+  P --> ES[(阿里云 Elasticsearch 8.x<br/>cuisines / dishes / tastings)]
+  FE[Vue 3 前端] -->|REST /api| BE[FastAPI]
+  BE --> ES
+  BE --> EMB[百炼 Embedding]
+  BE --> LLM[百炼 LLM（RAG/查询理解）]
+2.1 仓库结构
+food-passport/
+├── backend/
+│   ├── app/
+│   │   ├── main.py               # FastAPI 入口、CORS、路由注册
+│   │   ├── config.py             # pydantic-settings 读取 .env
+│   │   ├── models/               # Pydantic 请求/响应模型
+│   │   │   ├── dish.py  cuisine.py  tasting.py  search.py  passport.py
+│   │   ├── es/
+│   │   │   ├── client.py         # AsyncElasticsearch 单例
+│   │   │   ├── mappings.py       # 三个索引的 settings + mappings
+│   │   │   └── queries.py        # 所有查询 DSL 构造函数
+│   │   ├── services/
+│   │   │   ├── embedding.py      # 百炼 Embedding 封装（含批量与缓存）
+│   │   │   ├── llm.py            # 百炼 LLM 封装
+│   │   │   ├── search_service.py # 混合检索 + RRF
+│   │   │   ├── fridge_service.py
+│   │   │   ├── tasting_service.py
+│   │   │   ├── passport_service.py
+│   │   │   ├── recommend_service.py
+│   │   │   └── ask_service.py
+│   │   ├── domain/
+│   │   │   ├── ingredients.py    # 食材归一化：同义词表、调料停用表
+│   │   │   └── rrf.py            # 纯函数 RRF 融合
+│   │   └── routers/
+│   │       ├── search.py dishes.py cuisines.py fridge.py
+│   │       ├── tastings.py passport.py recommend.py ask.py health.py
+│   ├── scripts/
+│   │   ├── create_indices.py     # 建索引（支持 --recreate）
+│   │   ├── fetch_themealdb.py    # 拉取 → data/raw/themealdb.json
+│   │   ├── parse_howtocook.py    # 解析 → data/raw/howtocook.json
+│   │   ├── build_dishes.py       # 合并、归一化、翻译 → data/processed/dishes.jsonl
+│   │   ├── embed_and_load.py     # 生成向量并 bulk 写入
+│   │   └── seed_tastings.py      # 导入演示用打卡数据
+│   ├── data/
+│   │   ├── seed/cuisines_seed.json
+│   │   ├── seed/tastings_seed.json
+│   │   ├── seed/ingredient_synonyms.txt
+│   │   └── seed/pantry_staples.txt
+│   ├── tests/
+│   ├── requirements.txt
+│   └── .env.example
+├── frontend/
+│   ├── src/
+│   │   ├── api/                  # axios 封装，每个后端路由一个文件
+│   │   ├── types/                # 与后端 Pydantic 模型一一对应的 TS 类型
+│   │   ├── stores/               # Pinia：passport、tastings
+│   │   ├── views/                # 页面（见 §7）
+│   │   ├── components/
+│   │   └── router/index.ts
+│   ├── public/geo/world.json     # ECharts 世界地图 GeoJSON（需手动放入）
+│   ├── vite.config.ts            # /api 代理到 http://localhost:8000
+│   └── package.json
+└── README.md
+
+3. 环境与配置
+3.1 后端依赖（requirements.txt）
+fastapi
+uvicorn[standard]
+pydantic>=2
+pydantic-settings
+elasticsearch[async]>=8,<9    # 客户端主版本必须与阿里云 ES 实例主版本一致
+openai                        # 用 OpenAI 兼容模式调用百炼
+httpx
+python-frontmatter
+markdown-it-py
+tenacity                      # 外部调用重试
+pytest
+pytest-asyncio
+3.2 前端依赖
+vue@3、vue-router@4、pinia、axios、element-plus、echarts、vue-echarts、typescript、vite。
+3.3 环境变量（.env.example）
+# 阿里云 Elasticsearch
+ES_URL=https://es-cn-xxxx.public.elasticsearch.aliyuncs.com:9200
+ES_USERNAME=elastic
+ES_PASSWORD=
+ES_INDEX_PREFIX=fp_              # 实际索引名 = 前缀 + 名称 + _v1，通过别名访问
+
+# 百炼（OpenAI 兼容模式）
+DASHSCOPE_API_KEY=
+DASHSCOPE_BASE_URL=              # 以百炼控制台显示的 compatible-mode 地址为准
+EMBEDDING_MODEL=text-embedding-v4
+EMBEDDING_DIMS=1024
+LLM_MODEL=                        # 在百炼控制台选择可用的通义千问模型名填写
+
+# 功能开关
+ENABLE_QUERY_PARSER=false         # F9
+USE_ES_NATIVE_RRF=false           # 默认使用后端 RRF（见 §5.1）
+3.4 阿里云 ES 实例注意事项（实现前请人工确认）
+• 版本：选择 8.x 实例；用 GET / 确认 version.number，Python 客户端主版本与之保持一致。
+
+• IK 分词：阿里云 ES 默认提供 analysis-ik 插件（ik_max_word / ik_smart），无需自行安装。用 POST _analyze {"analyzer":"ik_smart","text":"麻婆豆腐"} 验证。
+
+• 公网访问：本地开发时，需在控制台开启公网地址，并把本机出口 IP 加入公网访问白名单，否则连接会超时。
+
+• 同义词：上传同义词文件需要重启集群，本项目改为在 index settings 里内联 synonyms 列表，避免重启。
+
+• 向量维度：dense_vector 设置 index: true 时，较早的 8.x 版本有 1024 维上限，因此固定使用 1024 维。
+
+
+4. 数据设计
+4.1 数据来源
+来源 内容 获取方式 产出
+TheMealDB 约 300 道国际菜，含 strArea、strCategory、食材、做法（英文） https://www.themealdb.com/api/json/v1/1/ 的 list.php?a=list + filter.php?a= + lookup.php?i= data/raw/themealdb.json
+HowToCook 中文家常菜 Markdown 菜谱 git clone https://github.com/Anduin2017/HowToCook，解析 dishes/ 目录 data/raw/howtocook.json
+菜系种子 中国八大菜系 + 20～30 个国家/地区菜系 LLM 生成初稿 → 人工核对 → 手工维护 JSON data/seed/cuisines_seed.json
+打卡种子 用户本人真实吃过的 20～30 道菜 手工填写 data/seed/tastings_seed.json
+4.2 ingest 处理规则（确定性）
+1. HowToCook 解析：
+• dishes/<分类目录>/<菜名>.md 或 dishes/<分类目录>/<菜名>/<菜名>.md；菜名取一级标题，去掉“的做法”后缀。
+
+• 「必备原料和工具」小节 → ingredients_raw（列表项原文）。
+
+• 「操作」小节 → steps（有序列表，每一项为一步）。
+
+• 难度：文件中星级（★）的数量 → difficulty（1～5），缺失时为 null。
+
+• 分类目录（如 meat_dish、soup）映射为中文 category，映射表写在脚本常量中。
+
+• country="中国"，cuisine_id 默认 cn_home（家常菜）；如菜名命中 cuisines_seed.json 中某菜系的 signature_dishes，则使用该菜系。
+
+2. TheMealDB 处理：
+• strArea → 通过固定映射表转换为 cuisine_id（如 Japanese → jp、Thai → th、Italian → it）；映射不到的归入 other。
+
+• strIngredient1..20 + strMeasure1..20 → ingredients_raw。
+
+• strInstructions 按换行/句号切分为 steps。
+
+• 中文字段 name_zh、description_zh 由 LLM 翻译，结果缓存到 data/cache/translate.json，重复运行不重复调用；这些字段标记 source="llm_translate"，verified=false。
+
+3. 食材归一化（domain/ingredients.py，纯函数）：
+• 去掉用量、括号、修饰词（“适量”“少许”“切丁”等，规则写成正则列表）。
+
+• 同义词表 ingredient_synonyms.txt（每行 标准名,同义词1,同义词2，如 番茄,西红柿,tomato），映射到标准名 → ingredients。
+
+• 调料停用表 pantry_staples.txt（盐、油、糖、生抽、水等）：从 ingredients 中排除后得到 ingredients_main，用于冰箱匹配。
+
+• ingredient_count_main = len(ingredients_main)。
+
+4. 口味标签 flavor_tags：基于关键词规则从食材和步骤推断（如出现辣椒/花椒 → 辣/麻），规则表写在代码里；不使用 LLM。
+
+5. 向量文本 embedding_text 拼接规则： "{name_zh}。菜系：{cuisine_name}（{country}）。口味：{flavor_tags}。主要食材：{ingredients_main}。{description_zh}" Embedding 调用时 text_type=document；用户查询时 text_type=query。
+
+4.3 cuisines_seed.json 示例
+[
+  {
+    "cuisine_id": "cn_sichuan",
+    "name_zh": "川菜",
+    "name_en": "Sichuan Cuisine",
+    "country": "中国",
+    "country_en": "China",
+    "region": "四川、重庆",
+    "tags": ["八大菜系"],
+    "flavor_tags": ["麻", "辣", "鲜"],
+    "origin_story": "……（300 字以内）",
+    "signature_dishes": ["麻婆豆腐", "回锅肉", "宫保鸡丁", "水煮鱼"],
+    "location": { "lat": 30.66, "lon": 104.06 },
+    "source": "llm_draft",
+    "verified": true
+  }
+]
+• country_en 必须与 public/geo/world.json 中的国家 name 属性一致（用于地图着色）。
+
+• 八大菜系固定为：鲁、川、粤、苏、闽、浙、湘、徽，tags 包含 "八大菜系"。
+
+• 额外提供一个 cn_home（中国家常菜）和 other（其他）兜底菜系。
+
+
+5. Elasticsearch 设计
+5.1 索引与别名
+别名 物理索引 说明
+fp_cuisines fp_cuisines_v1 菜系
+fp_dishes fp_dishes_v1 菜品 + 菜谱 + 向量
+fp_tastings fp_tastings_v1 品尝打卡
+scripts/create_indices.py --recreate 会删除物理索引后重建，并重新绑定别名。
+5.2 公共 analysis 设置（dishes 和 cuisines 共用）
+{
+  "settings": {
+    "number_of_shards": 1,
+    "number_of_replicas": 0,
+    "analysis": {
+      "filter": {
+        "food_synonym": {
+          "type": "synonym_graph",
+          "synonyms": ["番茄, 西红柿", "土豆, 马铃薯", "香菜, 芫荽"]
+        }
+      },
+      "analyzer": {
+        "zh_index":  { "type": "custom", "tokenizer": "ik_max_word" },
+        "zh_search": { "type": "custom", "tokenizer": "ik_smart", "filter": ["food_synonym"] }
+      }
+    }
+  }
+}
+
+synonyms 数组由 create_indices.py 读取 ingredient_synonyms.txt 自动生成，不要手写在代码里。
+5.3 fp_dishes mapping
+{
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "dish_id":         { "type": "keyword" },
+      "name_zh":         { "type": "text", "analyzer": "zh_index", "search_analyzer": "zh_search",
+                           "fields": { "kw": { "type": "keyword" } } },
+      "name_en":         { "type": "text", "analyzer": "english" },
+      "cuisine_id":      { "type": "keyword" },
+      "cuisine_name":    { "type": "keyword" },
+      "country":         { "type": "keyword" },
+      "country_en":      { "type": "keyword" },
+      "category":        { "type": "keyword" },
+      "description_zh":  { "type": "text", "analyzer": "zh_index", "search_analyzer": "zh_search" },
+      "ingredients_raw": { "type": "text", "analyzer": "zh_index", "search_analyzer": "zh_search" },
+      "ingredients":     { "type": "keyword" },
+      "ingredients_main":{ "type": "keyword" },
+      "ingredient_count_main": { "type": "integer" },
+      "steps":           { "type": "text", "analyzer": "zh_index", "search_analyzer": "zh_search" },
+      "flavor_tags":     { "type": "keyword" },
+      "difficulty":      { "type": "integer" },
+      "image_url":       { "type": "keyword", "index": false },
+      "source":          { "type": "keyword" },
+      "source_url":      { "type": "keyword", "index": false },
+      "verified":        { "type": "boolean" },
+      "embedding_text":  { "type": "text", "index": false },
+      "embedding": {
+        "type": "dense_vector", "dims": 1024, "index": true, "similarity": "cosine"
+      }
+    }
+  }
+}
+5.4 fp_cuisines mapping
+字段：cuisine_id(keyword)、name_zh(text+kw)、name_en(text)、country(keyword)、country_en(keyword)、region(keyword)、tags(keyword)、flavor_tags(keyword)、origin_story(text, zh_index/zh_search)、signature_dishes(keyword)、location(geo_point)、dish_count(integer，导入后回填)、source(keyword)、verified(boolean)、embedding(dense_vector 1024, cosine)。
+embedding_text = "{name_zh}（{country}）。{origin_story}。代表菜：{signature_dishes}"。
+5.5 fp_tastings mapping
+{
+  "mappings": {
+    "dynamic": "strict",
+    "properties": {
+      "tasting_id":   { "type": "keyword" },
+      "user_id":      { "type": "keyword" },
+      "dish_id":      { "type": "keyword" },
+      "dish_name":    { "type": "keyword" },
+      "cuisine_id":   { "type": "keyword" },
+      "cuisine_name": { "type": "keyword" },
+      "country":      { "type": "keyword" },
+      "country_en":   { "type": "keyword" },
+      "flavor_tags":  { "type": "keyword" },
+      "eaten_at":     { "type": "date", "format": "yyyy-MM-dd" },
+      "city":         { "type": "keyword" },
+      "place":        { "type": "keyword" },
+      "rating":       { "type": "integer" },
+      "note":         { "type": "text", "analyzer": "zh_index", "search_analyzer": "zh_search" },
+      "is_custom":    { "type": "boolean" },
+      "created_at":   { "type": "date" }
+    }
+  }
+}
+• 写入打卡时，后端根据 dish_id 从 fp_dishes 读取菜名、菜系、国家、口味，反范式冗余写入，保证聚合不需要 join。
+
+• 如果用户吃的菜不在库里：dish_id=null、is_custom=true，菜系/国家由用户在表单中选择。
+
+
+6. 后端 API 规格
+所有接口前缀 /api，JSON 格式，错误统一返回 {"error": {"code": "...", "message": "..."}}。
+6.1 健康检查
+GET /api/health → {"es": "ok", "es_version": "8.x.x", "indices": {"fp_dishes": 812, "fp_cuisines": 34, "fp_tastings": 25}, "embedding": "ok"}
+6.2 菜系
+• GET /api/cuisines?country=&tag= → 菜系列表（不返回 embedding），每项附带 dish_count、tasted（该菜系是否已打卡，来自 tastings 聚合）。
+
+• GET /api/cuisines/{cuisine_id} → 菜系详情 + 代表菜列表（fp_dishes 中 cuisine_id 匹配的前 12 道，signature_dishes 命中的排在前面）。
+
+6.3 菜品
+• GET /api/dishes/{dish_id} → 完整菜品（不返回 embedding）+ tasted: bool + my_tastings: Tasting[]。
+
+• GET /api/dishes/{dish_id}/similar?k=6 → 向量相似菜（排除自身）。
+
+6.4 混合搜索（F3 / F10）
+POST /api/search
+// 请求
+{
+  "q": "冬天暖胃不太辣的汤",
+  "mode": "hybrid",                 // hybrid | keyword | semantic
+  "filters": {
+    "country": [], "cuisine_id": [], "flavor_tags": [],
+    "exclude_flavor_tags": [], "max_difficulty": null, "only_untasted": false
+  },
+  "page": 1, "size": 12,
+  "explain": false
+}
+// 响应
+{
+  "total": 37,
+  "parsed_query": null,             // ENABLE_QUERY_PARSER=true 时返回 F9 的解析结果
+  "items": [
+    {
+      "dish_id": "...", "name_zh": "...", "cuisine_name": "...", "country": "...",
+      "flavor_tags": [], "difficulty": 2, "image_url": "...", "tasted": false,
+      "highlight": { "name_zh": ["..."], "description_zh": ["..."] },
+      "score": 0.0325,
+      "explain": { "bm25_rank": 3, "knn_rank": 1, "rrf_score": 0.0325 }  // 仅 explain=true
+    }
+  ],
+  "facets": { "country": [{"key":"中国","count":20}], "cuisine_name": [], "flavor_tags": [] }
+}
+实现要求（search_service.py）：
+1. filters 统一转换为 ES filter 子句；only_untasted=true 时先从 tastings 取已吃过的 dish_id 集合，转为 must_not.ids。
+
+2. 关键词检索：multi_match，字段权重 name_zh^4, ingredients_raw^2, description_zh^1.5, steps^0.5, name_en^2，取前 50。
+
+3. 语义检索：查询文本以 text_type=query 生成向量，ES knn 查询（k=50, num_candidates=200，带相同的 filter），取前 50。
+
+4. 融合：domain/rrf.py 中实现纯函数 rrf(rank_lists: list[list[str]], k: int = 60) -> list[tuple[str, float]]，分数为 Σ 1/(k + rank)，rank 从 1 开始。
+• 默认在后端做 RRF，避免依赖 ES 原生 RRF 的版本和许可证要求。
+
+• USE_ES_NATIVE_RRF=true 时可改用 ES 的 retriever.rrf，但必须保持相同的响应结构。
+
+5. 分页在融合后的列表上进行；然后用 mget 取回分页内的文档，并对关键词命中的文档补充高亮。
+
+6. facets 使用关键词检索（带 filter）的 terms 聚合。
+
+7. mode=keyword / semantic 分别只走一路，explain 中另一路的排名为 null。
+
+6.5 冰箱做菜（F4）
+POST /api/fridge
+// 请求
+{ "ingredients": ["西红柿", "鸡蛋", "葱"], "max_missing": 1, "size": 20 }
+// 响应
+{
+  "normalized_input": ["番茄", "鸡蛋", "葱"],
+  "items": [
+    { "dish_id": "...", "name_zh": "番茄炒蛋", "matched": ["番茄","鸡蛋","葱"],
+      "missing": [], "coverage": 1.0, "cuisine_name": "中国家常菜" }
+  ]
+}
+实现要求（fridge_service.py，确定性）：
+1. 用 domain/ingredients.normalize() 把输入归一化为标准名。
+
+2. ES 查询：bool.should 中放 terms: {ingredients_main: [...]}，minimum_should_match: 1，取前 200。
+
+3. 在 Python 中对每道菜计算：matched = ingredients_main ∩ input，missing = ingredients_main − input，coverage = |matched| / ingredient_count_main。
+
+4. 过滤 len(missing) <= max_missing；按 (len(missing) 升序, coverage 降序, |matched| 降序) 排序。
+
+5. 单元测试至少覆盖：同义词归一化、调料不计入缺失、max_missing 边界、空输入返回 422。
+
+6.6 品尝打卡（F5）
+• POST /api/tastings：{dish_id?, dish_name?, cuisine_id?, eaten_at, city?, place?, rating(1-5), note?}
+• 有 dish_id：后端补全冗余字段；dish_id 不存在时返回 404。
+
+• 无 dish_id：dish_name 和 cuisine_id 必填，is_custom=true。
+
+• 写入时使用 refresh="wait_for"，保证前端刷新后立即可见。
+
+• GET /api/tastings?page=&size=&country=&cuisine_id=：按 eaten_at 倒序。
+
+• PUT /api/tastings/{tasting_id}、DELETE /api/tastings/{tasting_id}。
+
+6.7 美食护照看板（F6）
+GET /api/passport/stats
+{
+  "total_tastings": 25,
+  "distinct_dishes": 22,
+  "countries_unlocked": 6,
+  "countries_total": 25,
+  "cuisines_unlocked": 9,
+  "cuisines_total": 34,
+  "eight_major": {
+    "unlocked": ["川菜","粤菜","湘菜","浙菜","苏菜"],
+    "locked":   ["鲁菜","闽菜","徽菜"]
+  },
+  "by_country": [{ "country": "中国", "country_en": "China", "count": 15, "avg_rating": 4.3 }],
+  "by_cuisine": [{ "cuisine_id": "cn_sichuan", "cuisine_name": "川菜", "count": 5 }],
+  "by_flavor":  [{ "flavor": "辣", "count": 9 }],
+  "by_month":   [{ "month": "2026-10", "count": 4 }],
+  "top_rated":  [{ "dish_name": "...", "rating": 5 }]
+}
+实现要求：一次 tastings 聚合请求完成（terms + avg + date_histogram + cardinality），总数来自 fp_cuisines 的 terms 聚合；八大菜系的已解锁/未解锁通过集合差计算。
+6.8 下一道吃什么（F7）
+GET /api/recommend?k=6&explore=false
+算法（recommend_service.py）：
+1. 取 rating >= 4 且 dish_id 不为空的打卡记录。
+
+2. 冷启动（少于 3 条）：返回尚未解锁菜系中 signature_dishes 命中的菜，strategy="cold_start"。
+
+3. 否则 mget 取这些菜的向量，按 rating 加权平均（5 星权重 1.0，4 星权重 0.6），再做 L2 归一化，得到口味画像向量。
+
+4. ES knn 查询画像向量，filter 中用 must_not.ids 排除所有已吃过的 dish_id，取 k*3 个候选。
+
+5. 多样性：同一 cuisine_id 最多保留 2 道；explore=true 时优先保留未解锁国家的菜。
+
+6. 推荐理由（确定性）：找到与候选菜余弦相似度最高的已吃过的菜 anchor，计算共同的 flavor_tags 和 ingredients_main，套用模板： "因为你给「{anchor}」打了 {rating} 星，它们都有{共同口味}的口味，并且都用到{共同食材}"；没有共同项时省略对应的分句。
+
+响应：{ "strategy": "profile|cold_start", "items": [{ ...dish 摘要, "reason": "...", "anchor_dish_id": "...", "similarity": 0.83 }] }
+6.9 美食问答 RAG（F8，P1）
+POST /api/ask { "question": "北京烤鸭是怎么来的？" }
+1. 对 fp_cuisines 和 fp_dishes 分别做混合检索，各取前 4 条，组成上下文（每条附 [cuisine:id] 或 [dish:id] 标识）。
+
+2. Prompt 约束：只能根据上下文回答；上下文中没有的内容要明确回答“资料库中没有相关信息”；每个结论后附来源标识。
+
+3. 响应：{ "answer": "...", "sources": [{ "type": "dish", "id": "...", "title": "..." }] }。
+
+4. 可选：GET /api/ask/stream?question= 使用 SSE 流式返回。
+
+6.10 查询理解（F9，P1，ENABLE_QUERY_PARSER 控制）
+• LLM 输出严格 JSON：{"semantic_query": str, "flavor_tags": [], "exclude_flavor_tags": [], "country": [], "max_difficulty": int|null}。
+
+• 后端用 Pydantic 校验；flavor_tags / country 只保留 ES 中实际存在的取值（启动时从聚合加载白名单）；校验失败时退回原始查询，不报错。
+
+• 前端以可删除的标签形式展示解析出的过滤条件，用户可以手动去掉。
+
+
+7. 前端规格（Vue 3 + TS + Element Plus + ECharts）
+7.1 路由与页面
+路由 页面 内容
+/ 首页 HomeView 大搜索框、示例查询标签（3 个）、护照摘要卡片（已解锁国家/菜系数）、“下一道吃什么”横向卡片
+/search?q= 搜索 SearchView 左侧分面过滤；右侧结果卡片；顶部模式切换（混合/关键词/语义）；“解释”开关显示每条结果的 BM25 排名、向量排名和 RRF 得分
+/cuisines 菜系 CuisinesView 按国家分组的菜系卡片；八大菜系单独一行；已打卡的菜系高亮
+/cuisines/:id 菜系详情 由来（含 AI 待核对角标）、口味标签、代表菜网格
+/dishes/:id 菜品详情 DishView 图片、食材清单、步骤（有序）、“我吃过”按钮（弹出打卡表单）、我的打卡记录、相似菜
+/fridge 冰箱 FridgeView 食材标签输入（回车添加）、max_missing 滑块（0～3）、结果中已有食材显示为绿色标签、缺少的食材显示为橙色标签
+/passport 护照 PassportView 世界地图（已打卡国家着色，颜色深浅表示次数）、八大菜系进度（8 枚徽章，未解锁为灰色）、口味雷达图、月度打卡柱状图、打卡时间线
+/ask 问答 AskView（P1） 对话框；回答中的来源标识渲染为可点击链接
+7.2 组件
+DishCard、CuisineCard、TastingForm（对话框）、IngredientTagInput、ExplainBadge、AiDraftBadge、WorldMap、EightMajorBadges、FlavorRadar。
+7.3 前端约定
+• src/types/ 中的类型与后端响应模型字段名完全一致（snake_case，不做转换）。
+
+• 世界地图：ECharts 5 不再内置世界地图，需要将 GeoJSON 放到 public/geo/world.json，运行时通过 echarts.registerMap('world', geojson) 注册；按 country_en 匹配 GeoJSON 中的 name。
+
+• 打卡成功后刷新 Pinia passport store，护照页面和首页摘要同步更新。
+
+• 所有请求有加载态和空状态；后端报错用 ElMessage 显示 error.message。
+
+
+8. 里程碑与验收标准
+里程碑 内容 验收标准
+M0 脚手架 前后端工程、配置、/api/health uvicorn 和 npm run dev 都能启动；health 返回 ES 版本；前端首页可以调用 health
+M1 索引与数据 create_indices.py、三个抓取/解析脚本、embed_and_load.py fp_dishes 不少于 500 条，fp_cuisines 不少于 30 条；_analyze 中 ik_smart 能把“麻婆豆腐”切成合理词；随机抽 5 条菜品，ingredients_main 不含盐/油；重复运行脚本不会产生重复文档（使用确定性 _id）
+M2 浏览与详情 F1、F2 接口和页面 菜系页能看到八大菜系；点进菜品能看到食材和步骤
+M3 搜索 F3 + 解释面板 “冬天暖胃的汤”在混合模式下前 5 条至少 3 条是汤类；“西红柿”能搜到“番茄炒蛋”（同义词生效）；tests/test_rrf.py 通过
+M4 冰箱 F4 输入“西红柿、鸡蛋”时，番茄炒蛋的 missing 为空；tests/test_fridge.py 通过
+M5 打卡与护照 F5、F6、seed_tastings.py 导入种子数据后，护照页的地图、徽章、图表均有数据；新增一条打卡后，统计数字实时变化
+M6 推荐 F7 少于 3 条高分打卡时返回 cold_start；正常推荐结果中不含已吃过的菜；每条都有理由
+M7（P1） F8、F9 问答回答带来源；问库里没有的菜时明确回答“没有相关信息”
+9. 演示脚本（3 分钟）
+1. 护照页：“我吃过 25 道菜，解锁了 6 个国家，八大菜系还差鲁菜、闽菜、徽菜。”（地图 + 徽章）
+
+2. 搜索：输入“冬天暖胃不太辣的汤”，打开“解释”开关，说明关键词和语义两路如何融合。
+
+3. 冰箱：输入“西红柿、鸡蛋、葱”，展示可做的菜和缺少的食材，点进去查看完整菜谱。
+
+4. 推荐：点击“下一道吃什么”，展示一道没吃过的外国菜和推荐理由。
+
+5. 现场打卡：给推荐的菜打卡，护照页上的国家数随之增加。
+
+6. 收尾：“Elasticsearch 在这里同时负责检索、推荐和统计。”
+
+
+10. 风险与兜底
+风险 兜底方案
+现场网络无法访问阿里云 ES 提前录制演示视频；同时准备 docker-compose.yml，本地启动同版本 ES 和 IK 插件，并用 scripts/ 重新导入
+Embedding 调用限流或超时 向量在导入阶段一次性生成并写入 ES；查询向量使用 LRU 缓存；演示用的查询提前调用一次预热
+TheMealDB 翻译质量差 前端同时显示英文原名；verified=false 显示角标
+冷门菜系的数据太少 菜系页只展示 dish_count > 0 的菜系，其余显示“待收录”
+11. 变更记录
+版本 日期 说明
+v1.0 2026-12-12 初版
+v1.1 2026-12-12 实现期补充（均为兜底/离线能力，不改变已定义的字段名、接口路径、索引名）：
+  1) 新增环境变量 USE_LOCAL_ES、LOCAL_ES_DIR：ES_URL 留空或 USE_LOCAL_ES=true 时，es/client.py 返回内置 LocalEngine（app/es/local_engine.py），实现本项目 queries.py 所用 DSL 子集，数据持久化于 LOCAL_ES_DIR，用于无阿里云实例时本地端到端演示（对应 §10 兜底）。配置真实 ES_URL 后行为与 v1.0 完全一致。
+  2) Embedding 兜底：未配置 DASHSCOPE_API_KEY 时，services/embedding.py 使用确定性哈希词袋向量（1024 维、L2 归一化），保证 kNN 链路可离线运行；配置后走百炼 text_type=document/query。/api/health 的 embedding 字段相应返回 "ok" 或 "local_fallback"。
+  3) data/cache/translate.json 预置了 TheMealDB 全部菜名的中文初稿（source="llm_translate"、verified=false），build_dishes.py 优先读缓存，未命中且配置了 LLM 时才调用翻译。
+  4) build_dishes.py 对同名菜品去重：HowToCook 优先于 TheMealDB 中文译名（避免「麻婆豆腐」等出现两份）。
+  5) 新增 docker-compose.yml（§10 要求的本地 ES 8.17 + IK 兜底）。
+  6) GET /api/cuisines 响应为 {"items":[...]}；GET /api/dishes/{id}/similar 响应为 {"items":[{...DishSummary, similarity}]}；DELETE /api/tastings/{id} 响应 {"deleted": id}（v1.0 未固定这三处响应外壳，此处明确）。

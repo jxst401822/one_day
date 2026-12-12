@@ -50,6 +50,16 @@ ENABLE_QUERY_PARSER=true       # 可选：F9 查询理解
 然后重跑 `create_indices.py --recreate` → `embed_and_load.py` → `seed_tastings.py`。
 注意：ES 需 8.x + analysis-ik 插件；公网白名单加入本机出口 IP；向量固定 1024 维。
 
+### 阿里云 ES Agent 引擎版（Serverless）
+
+实例地址为 `*.agentic.elasticsearch.aliyuncs.com` 时，额外设置 `ES_SLICE=main`（业务 Slice 名）。
+该形态以 Collection/Slice 管理数据：脚本会自动改走 `PUT /_slice_collection/{name}` 建 Collection、
+注册 Slice 并创建别名；读写请求自动携带 `_slice`。差异点：
+
+- 不支持内联 synonyms 过滤器（同义词扩展改为查询时完成，效果等价）；
+- `number_of_shards`/`number_of_replicas` 由平台托管，设置会被忽略；
+- IK 分词器内置可用；向量检索（kNN）、聚合、别名均支持。
+
 现场网络兜底：仓库根 `docker-compose.yml` 可本地启动 ES 8.17 + IK（见 spec §10）。
 
 ## 功能

@@ -10,6 +10,8 @@ class Settings(BaseSettings):
     es_username: str = "elastic"
     es_password: str = ""
     es_index_prefix: str = "fp_"
+    # 非空时启用阿里云 ES Agent 引擎版（Collection/Slice）模式，值为业务 Slice 名
+    es_slice: str = ""
 
     dashscope_api_key: str = ""
     dashscope_base_url: str = ""

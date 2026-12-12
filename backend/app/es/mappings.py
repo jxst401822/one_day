@@ -1,3 +1,4 @@
+from app.config import settings
 from app.domain.ingredients import SYNONYM_MAP
 
 
@@ -15,6 +16,14 @@ def synonym_lines() -> list[str]:
 
 
 def common_analysis(synonyms: list[str]) -> dict:
+    # Agent 引擎版（Serverless）会剥离内联 synonyms 且不支持 synonyms API，同义词扩展改在查询时完成
+    if settings.es_slice:
+        return {
+            "analyzer": {
+                "zh_index": {"type": "custom", "tokenizer": "ik_max_word"},
+                "zh_search": {"type": "custom", "tokenizer": "ik_smart"},
+            },
+        }
     return {
         "filter": {
             "food_synonym": {"type": "synonym_graph", "synonyms": synonyms},
@@ -27,6 +36,9 @@ def common_analysis(synonyms: list[str]) -> dict:
 
 
 def common_settings(synonyms: list[str]) -> dict:
+    if settings.es_slice:
+        # Serverless 忽略 number_of_shards/number_of_replicas
+        return {"analysis": common_analysis(synonyms)}
     return {
         "number_of_shards": 1,
         "number_of_replicas": 0,

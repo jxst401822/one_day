@@ -1,8 +1,27 @@
+from app.config import settings
+from app.domain.ingredients import SYNONYM_MAP
 from app.models.search import SearchFilters
 
 DISH_SOURCE = {"excludes": ["embedding", "embedding_text"]}
 CUISINE_SOURCE = {"excludes": ["embedding", "embedding_text"]}
 KEYWORD_FIELDS = ["name_zh^4", "ingredients_raw^2", "description_zh^1.5", "steps^0.5", "name_en^2"]
+
+
+def expand_synonyms(q: str) -> str:
+    """Agent 引擎版不支持索引级同义词过滤器，在查询侧追加同组词保持召回。"""
+    if not settings.es_slice:
+        return q
+    groups: dict[str, list[str]] = {}
+    for variant, standard in SYNONYM_MAP.items():
+        groups.setdefault(standard, []).append(variant)
+    extra: dict[str, None] = {}
+    for standard, variants in groups.items():
+        terms = [standard, *variants]
+        if any(t in q for t in terms):
+            for t in terms:
+                if t not in q:
+                    extra.setdefault(t, None)
+    return f"{q} {' '.join(extra)}" if extra else q
 
 
 def filters_clause(filters: SearchFilters, tasted_ids: list[str] | None = None) -> dict:
@@ -39,7 +58,7 @@ def keyword_search_body(
     body: dict = {
         "query": {
             "bool": {
-                "must": [{"multi_match": {"query": q, "fields": KEYWORD_FIELDS, "type": "best_fields"}}],
+                "must": [{"multi_match": {"query": expand_synonyms(q), "fields": KEYWORD_FIELDS, "type": "best_fields"}}],
                 **clause,
             }
         },
@@ -85,7 +104,7 @@ def native_rrf_body(q: str, vector: list[float], clause: dict, size: int) -> dic
                             "query": {
                                 "bool": {
                                     "must": [
-                                        {"multi_match": {"query": q, "fields": KEYWORD_FIELDS}}
+                                        {"multi_match": {"query": expand_synonyms(q), "fields": KEYWORD_FIELDS}}
                                     ],
                                     **clause,
                                 }
@@ -291,7 +310,7 @@ def cuisine_keyword_body(q: str, size: int = 20) -> dict:
                 "must": [
                     {
                         "multi_match": {
-                            "query": q,
+                            "query": expand_synonyms(q),
                             "fields": ["name_zh^3", "origin_story^1.5", "signature_dishes^2", "name_en^2"],
                         }
                     }
